@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tic-Tac-2.0: the house always wins</title>
+<meta name="description" content="Tic-tac-toe against a bot that cheats. It flips, erases, swaps and freezes your moves, and it never loses.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Rye&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#2b0d12;--ink:#160608;--bone:#efe4cc;--brass:#d4a548;--muted:#cdbf9f;--red:#e8705f;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--bone);font:400 1rem/1.5 "IBM Plex Sans",system-ui,sans-serif}
+main{width:min(480px,100%)}
+h1{margin:0 0 6px;font:400 clamp(2.4rem,10vw,3.5rem)/1 Rye,Georgia,serif;color:var(--brass)}
+h2{margin:28px 0 8px;font:600 1rem "IBM Plex Sans",sans-serif;color:var(--bone)}
+.sub{margin:0 0 18px;color:var(--muted)}
+.modes{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}
+.mode{padding:8px 14px;border:2px solid var(--brass);border-radius:4px;background:none;color:var(--brass);font:600 .95rem "IBM Plex Sans",sans-serif;cursor:pointer}
+.mode[aria-pressed=true]{background:var(--brass);color:var(--ink)}
+.board{--n:3;--pad:16%;display:grid;grid-template-columns:repeat(var(--n),1fr);gap:6px;padding:6px;background:var(--brass);border-radius:4px}
+.cell{position:relative;aspect-ratio:1;display:grid;place-items:center;padding:var(--pad);border:0;background:var(--ink);color:var(--bone);cursor:pointer;transition:background .15s}
+.cell:hover:not(:disabled){background:#2a1015}
+.cell:disabled{cursor:default}
+.cell:focus-visible,.btn:focus-visible,.mode:focus-visible{outline:3px solid var(--bone);outline-offset:2px}
+.cell svg{width:100%;height:100%;overflow:visible}
+.cell[data-v=O]{color:var(--brass)}
+.cell[data-f]{background:repeating-linear-gradient(45deg,var(--ink) 0 8px,#3a161c 8px 16px)}
+.cell[data-f]::after{content:"closed " attr(data-f);position:absolute;inset:auto 0 6px;font-size:.7rem;color:var(--red);text-align:center}
+.pop svg{animation:pop .25s ease-out}
+.flip svg{animation:flip .45s ease-in forwards}
+.erase svg{animation:erase .55s ease-in forwards}
+@keyframes pop{from{transform:scale(.3);opacity:0}}
+@keyframes flip{to{transform:rotateY(90deg) scale(.6);color:var(--red)}}
+@keyframes erase{30%{color:var(--red)}to{opacity:0;transform:translateY(-14px) skewX(-20deg);filter:blur(4px)}}
+.say{min-height:3.6em;margin:20px 0 14px;padding-left:14px;border-left:4px solid var(--brass);font-size:1.15rem}
+.say.cheat{border-color:var(--red);color:var(--red)}
+.stats{margin:0 0 18px;color:var(--muted)}
+.stats b,#fine b{color:var(--bone)}
+#fine{margin:0;padding:0 0 0 14px;color:var(--muted);font-size:.92rem;border-left:2px solid #5a2a31;list-style:none}
+#fine li+li{margin-top:4px}
+.btn{padding:12px 22px;border:0;border-radius:4px;background:var(--brass);color:var(--ink);font:600 1rem "IBM Plex Sans",sans-serif;cursor:pointer}
+.btn[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Tic-Tac-2.0</h1>
+  <p class="sub">You are X and you move first. The house is O, and the house does not lose.</p>
+  <div class="modes" id="modes" role="group" aria-label="Board size"></div>
+  <div class="board" id="board" role="group" aria-label="Tic-tac-toe board"></div>
+  <p class="say" id="say" aria-live="polite"></p>
+  <p class="stats">Games lost: <b id="lost">0</b>. Moves stolen: <b id="stolen">0</b>.</p>
+  <button class="btn" id="again" hidden>Play again</button>
+  <h2>Fine print</h2>
+  <ul id="fine"></ul>
+</main>
+<script>
+const MODES={
+  classic:{n:3,k:3,p:.15,label:"Classic 3×3"},
+  rigged:{n:4,k:4,p:.35,label:"Rigged 4×4"},
+  chaos:{n:5,k:4,p:.6,label:"Chaos 5×5"}
+};
+const MARK={
+  X:'<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M15 15L85 85M85 15L15 85" stroke="currentColor" stroke-width="12" stroke-linecap="round" fill="none"/></svg>',
+  O:'<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="35" stroke="currentColor" stroke-width="12" fill="none"/></svg>'
+};
+const MSG={
+  convert:["That X looks better as an O. It's mine now.","Funny, that piece was always mine.","Reclassifying your move. Paperwork done.","Your X has switched sides."],
+  erase:["Your move? Never happened.","Erasing that one. You saw nothing.","Striking that from the record.","That square was never yours."],
+  swap:["Trading pieces. You get the worse one.","Swapping these two. Nobody's checking.","A little reshuffle, courtesy of the house."],
+  freeze:["That square is closed for inspection.","Out of order. Try again in a few turns.","Roped off. Health and safety."],
+  double:["I'm taking another turn. Rules are rules.","Two moves for me. Don't look so surprised."],
+  rob:["Three in a row? Not at my table.","Nice line. Let me fix that.","Hold on, that's against the house rules."]
+};
+const CLAUSE={
+  convert:"Marks may change ownership without notice.",
+  erase:"A move counts only if the house remembers it.",
+  swap:"The house may trade pieces at its discretion.",
+  freeze:"Squares may be closed for inspection.",
+  double:"The house may take an extra turn.",
+  overrule:"Winning lines are subject to review.",
+  nodraw:"Draws are not recognised."
+};
+const $=s=>document.querySelector(s);
+const pick=a=>a[Math.random()*a.length|0];
+const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+const sleep=ms=>new Promise(r=>setTimeout(r,reduce.matches?0:ms));
+const boardEl=$("#board");
+let M=MODES.classic,N,K,LINES,b,frozen,cells=[],busy,over,lost=0,tally={};
+
+function makeLines(n,k){
+  const L=[];
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++)for(const[dr,dc]of[[0,1],[1,0],[1,1],[1,-1]]){
+    const er=r+dr*(k-1),ec=c+dc*(k-1);
+    if(er<0||er>=n||ec<0||ec>=n)continue;
+    L.push([...Array(k)].map((_,t)=>(r+dr*t)*n+c+dc*t));
+  }
+  return L;
+}
+const cnt=(l,p)=>l.filter(i=>b[i]===p).length;
+const winner=p=>LINES.find(l=>l.every(i=>b[i]===p));
+const emptyCells=()=>b.map((v,i)=>v?-1:i).filter(i=>i>=0);
+
+function draw(){
+  cells.forEach((c,i)=>{
+    const v=b[i]||"";
+    if(c.dataset.v!==v){c.className="cell"+(v?" pop":"");c.dataset.v=v;c.innerHTML=v?MARK[v]:""}
+    if(frozen[i]>0&&!v)c.dataset.f=frozen[i];else delete c.dataset.f;
+    c.disabled=busy||over||!!v||frozen[i]>0;
+    c.setAttribute("aria-label",`Square ${i+1}, ${v||(frozen[i]>0?"closed":"empty")}`);
+  });
+  $("#lost").textContent=lost;
+  $("#stolen").textContent=Object.values(tally).reduce((a,c)=>a+c,0);
+}
+function renderFine(){
+  $("#fine").innerHTML="<li>The house always wins.</li>"+
+    Object.entries(tally).filter(([,n])=>n).map(([k,n])=>`<li>${CLAUSE[k]} <b>×${n}</b></li>`).join("");
+}
+function note(key){tally[key]=(tally[key]||0)+1;renderFine()}
+function say(t,cheat){const s=$("#say");s.textContent=t;s.classList.toggle("cheat",!!cheat)}
+
+async function convert(i,msg=pick(MSG.convert)){
+  say(msg,true);note("convert");cells[i].classList.add("flip");await sleep(450);
+  b[i]="O";draw();await sleep(400);
+}
+async function erase(i,msg=pick(MSG.erase)){
+  say(msg,true);note("erase");cells[i].classList.add("erase");await sleep(550);
+  b[i]=null;draw();await sleep(300);
+}
+async function swap(i,j){
+  say(pick(MSG.swap),true);note("swap");
+  cells[i].classList.add("flip");cells[j].classList.add("flip");await sleep(450);
+  b[i]="O";b[j]="X";draw();await sleep(400);
+}
+async function freeze(i){
+  say(pick(MSG.freeze),true);note("freeze");frozen[i]=3;draw();await sleep(700);
+}
+async function put(i){b[i]="O";draw();await sleep(400)}
+
+async function normalMove(){
+  const empty=emptyCells();if(!empty.length)return;
+  const score=i=>LINES.filter(l=>l.includes(i)).reduce((s,l)=>s+(cnt(l,"X")?0:cnt(l,"O")+1),0)+Math.random()*.5;
+  empty.sort((a,c)=>score(c)-score(a));
+  await put(empty[0]);
+}
+function userBest(){
+  return LINES.filter(l=>!cnt(l,"O")).sort((a,c)=>cnt(c,"X")-cnt(a,"X"))[0];
+}
+async function cheatAt(l,soft){
+  const xs=l.filter(i=>b[i]==="X"),gaps=l.filter(i=>!b[i]);
+  const os=b.map((v,i)=>v==="O"?i:-1).filter(i=>i>=0);
+  const spare=emptyCells().filter(i=>!frozen[i]);
+  const opts=["convert","erase"];
+  if(xs.length&&os.length)opts.push("swap");
+  if(gaps.some(i=>!frozen[i])&&spare.length>1)opts.push("freeze");
+  if(soft)opts.push("double");
+  const o=pick(opts);
+  if(o==="convert")await convert(pick(xs));
+  else if(o==="erase")await erase(pick(xs));
+  else if(o==="swap")await swap(pick(xs),pick(os));
+  else if(o==="freeze")await freeze(pick(gaps.filter(i=>!frozen[i])));
+  else{say(pick(MSG.double),true);note("double");await sleep(700);await normalMove();
+    if(!winner("O")&&emptyCells().length)await normalMove()}
+}
+
+async function steal(){
+  note("overrule");
+  let l;
+  while((l=winner("X"))){
+    say(pick(MSG.rob),true);await sleep(800);
+    const i=pick(l);
+    Math.random()<.5?await convert(i):await erase(i);
+  }
+  await finish();
+}
+async function finish(){
+  if(!winner("O")&&b.every(Boolean)){
+    say("A draw? The house doesn't do draws.",true);note("nodraw");await sleep(900);
+    const l=[...LINES].sort((a,c)=>cnt(a,"X")-cnt(c,"X"))[0];
+    for(const i of l)if(b[i]==="X")await convert(i);
+  }
+  if(winner("O")){
+    over=true;lost++;draw();
+    say(pick(["The house wins. As scheduled.","House wins again. Better luck never.","Told you. The house always wins."]));
+    $("#again").hidden=false;$("#again").focus();
+  }
+}
+async function houseTurn(){
+  say("The house is thinking...");await sleep(700);
+  if(!emptyCells().length)return finish();
+  const win=LINES.find(l=>!cnt(l,"X")&&cnt(l,"O")===K-1);
+  if(win){await put(win.find(i=>!b[i]));return finish()}
+  const flipWin=LINES.find(l=>cnt(l,"O")===K-1&&cnt(l,"X")===1);
+  if(flipWin){await convert(flipWin.find(i=>b[i]==="X"));return finish()}
+  const threat=LINES.find(l=>!cnt(l,"O")&&cnt(l,"X")===K-1);
+  if(threat){await cheatAt(threat,false);return finish()}
+  const best=userBest();
+  if(best&&cnt(best,"X")>0&&Math.random()<M.p){await cheatAt(best,true);return finish()}
+  say("The house plays fair. For now.");
+  await normalMove();
+  await finish();
+}
+async function play(i){
+  if(busy||over||b[i]||frozen[i]>0)return;
+  busy=true;b[i]="X";draw();
+  if(winner("X")){await sleep(500);await steal()}
+  else await houseTurn();
+  frozen=frozen.map(v=>Math.max(0,v-1));
+  if(!over&&emptyCells().every(i=>frozen[i]>0))frozen=frozen.map(()=>0);
+  busy=false;draw();
+  if(!over)say("Your move.");
+}
+function setMode(key){
+  M=MODES[key];N=M.n;K=M.k;LINES=makeLines(N,K);
+  boardEl.style.setProperty("--n",N);
+  boardEl.style.setProperty("--pad",N===3?"16%":"12%");
+  boardEl.innerHTML="";
+  cells=[...Array(N*N)].map((_,i)=>{
+    const c=document.createElement("button");
+    c.className="cell";c.addEventListener("click",()=>play(i));
+    boardEl.append(c);return c;
+  });
+  document.querySelectorAll(".mode").forEach(m=>m.setAttribute("aria-pressed",m.dataset.k===key));
+  reset();
+}
+function reset(){
+  b=Array(N*N).fill(null);frozen=Array(N*N).fill(0);busy=false;over=false;
+  cells.forEach(c=>{c.dataset.v="x"});
+  draw();renderFine();$("#again").hidden=true;
+  say(K===3?"Your move. Try to win, if you can.":`Your move. Get ${K} in a row, if you can.`);
+}
+Object.entries(MODES).forEach(([k,m])=>{
+  const t=document.createElement("button");
+  t.className="mode";t.dataset.k=k;t.textContent=m.label;
+  t.addEventListener("click",()=>{if(!busy)setMode(k)});
+  $("#modes").append(t);
+});
+$("#again").addEventListener("click",reset);
+setMode("classic");
+</script>
+</body>
+</html>
