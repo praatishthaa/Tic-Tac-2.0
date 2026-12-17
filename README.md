@@ -21,19 +21,3 @@ Tic-tac-toe against a bot that cannot lose. You play X and move first. The house
 Every trick adds a clause, with a counter, to the fine print under the board.
 
 Plain HTML, CSS and JavaScript. No build step, no dependencies.
-
-## Run locally
-
-Open `index.html` in a browser.
-
-## Deploy on GitHub Pages
-
-1. Put `index.html` and this `README.md` at the root of the repo, then push:
-   ```bash
-   git add index.html README.md
-   git commit -m "Tic-Tac-2.0: modes, more cheats, fine print"
-   git push origin main
-   ```
-2. On GitHub, open **Settings → Pages**.
-3. Under **Build and deployment**, set **Source** to **Deploy from a branch**, choose `main` and `/ (root)`, then **Save**.
-4. After about a minute the game is live at `https://praatishthaa.github.io/Tic-Tac-2.0/`.
